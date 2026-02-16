@@ -1,0 +1,20 @@
+services:
+  bash-shell:
+    image: ebpf-benchmark-bash-shell
+    container_name: bash-shell
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app
+    command: ["bash"]
+    stdin_open: true
+    tty: true
+  web-server:
+    image: python:3.11-alpine
+    container_name: raw-server
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app:ro
+    command: >
+      sh -c "exec python -u -m http.server 8000 --bind 0.0.0.0"
+    ports:
+      - "8000:8000"

@@ -1,0 +1,39 @@
+services:
+  web-server-untracked:
+    image: python:3.11-alpine
+    container_name: web-server-untracked
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app:ro
+    command: >
+      sh -c "exec python -u -m http.server 8000 --bind 0.0.0.0"
+    ports:
+      - "8001:8000"
+  web-server-tracked:
+    image: python:3.11-alpine
+    container_name: web-server-tracked
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app:ro
+    command: >
+      sh -c "exec python -u -m http.server 8000 --bind 0.0.0.0"
+    ports:
+      - "8000:8000"
+  bash-shell-untracked:
+    image: ebpf-benchmark-bash-shell
+    container_name: bash-shell-untracked
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app
+    command: ["bash"]
+    stdin_open: true
+    tty: true
+  bash-shell-tracked:
+    image: ebpf-benchmark-bash-shell
+    container_name: bash-shell-tracked
+    working_dir: /usr/src/app
+    volumes:
+      - .:/usr/src/app
+    command: ["bash"]
+    stdin_open: true
+    tty: true
