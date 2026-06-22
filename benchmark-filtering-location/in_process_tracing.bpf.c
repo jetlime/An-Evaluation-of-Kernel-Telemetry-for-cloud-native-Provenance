@@ -4,31 +4,11 @@
 #include "shared_maps.h"
 #include "shared_khelpers.h"
 
-
-SEC("fentry/__x64_sys_clone")
-int BPF_PROG(kernel_clone_enter)
-{
-	__u64 cgroup_id = bpf_get_current_cgroup_id();
-    __u32 key = 0;
-   	__u64 *stored_cgroup_id = bpf_map_lookup_elem(&cgroups, &key);
-    if (stored_cgroup_id && *stored_cgroup_id == cgroup_id) {
-		struct event event = {};
-		return handle_event(ctx, &event);
-	}
-	return 0;
-}
-
-SEC("fentry/__x64_sys_clone3")
-int BPF_PROG(kernel_clone3_enter)
-{
-	__u64 cgroup_id = bpf_get_current_cgroup_id();
-    __u32 key = 0;
-   	__u64 *stored_cgroup_id = bpf_map_lookup_elem(&cgroups, &key);
-    if (stored_cgroup_id && *stored_cgroup_id == cgroup_id) {
-		struct event event = {};
-		return handle_event(ctx, &event);
-	}
-	return 0;
-}
+/* In-BPF cgroup filtering at the LSM tracing location: a tracing (fentry)
+ * program on the security_ function semantically equivalent to the process LSM
+ * interface (Table tab:traced_interfaces), filtering by cgroup id in-program.
+ * Kernel threads live in the root cgroup, so the cgroup filter excludes them
+ * without the explicit PF_KTHREAD sieve the native LSM program needs. */
+BENCH_TRACING_CGFILTER(security_task_alloc)
 
 char LICENSE[] SEC("license") = "GPL";

@@ -71,6 +71,12 @@ int file_size_high=512;       /* file size: fixed or random within range */
 int simultaneous=500;           /* simultaneous files */
 int seed=42;                    /* random number generator seed */
 int transactions=100000;           /* number of transactions */
+long settle_ns=0;               /* per-transaction settle delay in nanoseconds;
+                                   set from the POSTMARK_SETTLE_NS env var to
+                                   stretch the run over a longer window (the
+                                   "slowdown" sweep) WITHOUT changing the
+                                   transaction count, so the witness ground truth
+                                   is unchanged while the event rate drops. */
 int subdirectories=0;		/* Number of subdirectories */
 int read_block_size=512;        /* I/O block sizes */
 int write_block_size=512;
@@ -660,6 +666,10 @@ int buffered; /* 1=buffered I/O (default), 0=unbuffered I/O */
 {
    int percent; /* one tenth of the specified transactions */
    int i;
+   long settle_acc=0; /* accumulated settle (ns); flushed as one nanosleep once
+                         it crosses 50ms, so tiny per-tx settles still add up to
+                         the intended wallclock without the syscall overhead of a
+                         nanosleep on every transaction. */
 
    percent=transactions/10;
    for (i=0; i<transactions; i++)
@@ -686,6 +696,19 @@ int buffered; /* 1=buffered I/O (default), 0=unbuffered I/O */
             create_file(buffered);
          else /* delete file */
             delete_file(find_used_file());
+         }
+
+      if (settle_ns>0) /* slowdown: stretch the run over a longer window */
+         {
+         settle_acc+=settle_ns;
+         if (settle_acc>=50000000L) /* flush accumulated delay (>=50ms) */
+            {
+            struct timespec ts;
+            ts.tv_sec=settle_acc/1000000000L;
+            ts.tv_nsec=settle_acc%1000000000L;
+            nanosleep(&ts,NULL);
+            settle_acc=0;
+            }
          }
 
       if ((i % percent)==0) /* if another tenth of the work is done...*/
@@ -784,6 +807,11 @@ int main()
    int i; /* generic iterator */
 
    reset_counters(); /* reset counters before each run */
+
+   { /* optional per-transaction settle, in ns, for the slowdown sweep */
+   char *e=getenv("POSTMARK_SETTLE_NS");
+   if (e) settle_ns=atol(e);
+   }
 
    sgenrand(seed); /* initialize random number generator */
 

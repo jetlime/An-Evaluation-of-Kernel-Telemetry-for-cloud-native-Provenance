@@ -1,171 +1,150 @@
-import subprocess
-import json
-import re
-import time
+#!/usr/bin/env python3
 import os
-import csv
-from pathlib import Path
+import sys
 
-RUNS = 10
-programs = [
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "helpers"))
+from paired_overhead import (
+    Loader, capture_window, compose_up, count_written_traces,
+    docker_cgroup_dir, ensure_docker_image, measure_paired_overhead, sh,
+    write_csv,
+)
+
+
+def rnd(value, digits=4):
+    return None if value is None else round(value, digits)
+
+
+def pct(value):
+    return "NA" if value is None else f"{value:.2f}%"
+
+OH_REPS = int(os.environ.get("OH_REPS", 10))
+ATTACH_S = int(os.environ.get("ATTACH_S", 3))
+SETTLE_S = int(os.environ.get("SETTLE_S", 3))
+
+# The *_ret variants instrument the syscall RETURN in addition to the
+# entrance: at the syscall location an entry hook alone cannot tell whether
+# the event actually took place (an LSM or a later kernel check can still
+# refuse it), so a faithful tracer hooks the entrance for the arguments and
+# the return for the outcome, correlated through a map (see
+# helpers/program_type_benchmark.h).
+PROGRAMS = [
     "kprobe",
+    "kprobe_ret",
     "tracing",
+    "tracing_ret",
     "tracepoint",
+    "tracepoint_ret",
     "lsm",
     "kprobe_security",
-    "tracing_security"
+    "tracing_security",
 ]
 
-ssh_cmd = os.environ.get(
-    "SSH_CMD_CONNECT_CLIENT",
-    "ssh client"
-)
+CONTEXTS = {
+    "file": {
+        "workload": "docker exec bash-shell ./postmark",
+        "cpu_containers": ["bash-shell"],
+        "header_lines": 1,
+        # postmark is short (~1.5 s/run); batch 10 runs into one timed
+        # measurement so the capture cost dominates the per-run jitter (the
+        # macro benchmark's OH_WORK_REPS_DEFAULT[file]=10). Other contexts run
+        # once per measurement (their single run is already long enough).
+        "work_reps": 10,
+    },
+    # # "process": {
+    # #     "workload": "docker exec bash-shell bash ./shbm.sh",
+    # #     "cpu_containers": ["bash-shell"],
+    # #     "header_lines": 1,
+    # # },
+    # "network": {
+    #     "workload": "httperf --server localhost --port 8000 --num-conns 50000",
+    #     "cpu_containers": ["raw-server"],  # the web-server container
+    #     "header_lines": 2,
+    # },
+}
 
-server_ip = os.environ.get(
-    "IP_ADDR_SERVER",
-    "10.193.192.113"
-)
-
-username = os.environ.get(
-    "USER",
-    "paul"
-)
-
-# contexts = {"getpgid": "../getpgid", "file": "docker exec bash-shell ./postmark", "process": "docker exec bash-shell bash ./shbm.sh"}
-contexts = {"network": f'sudo -u {username} {ssh_cmd} "httperf --server {server_ip} --port 8000 --num-conns 50000 > /dev/null 2>&1"'}
-results = {}
-
-def run_cmd(cmd):
-    """Run shell command and return stdout+stderr."""
-    result = subprocess.run(
-        cmd,
-        shell=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    return result.stdout
-
-def perf_duration_mean(output):
-    """Parse counter-value and variance from perf JSON."""
-    try:
-        data = json.loads(output)
-        return (float(data["counter-value"]), float(data["variance"]))
-    except Exception:
-        raise RuntimeError("Failed to parse perf JSON output")
+COMPOSE = "../docker-compose-prog-type-benchmark.yml"
 
 
-def calc_stats(output, baseline_mean):
-    """Return (overhead %, std % normalized)."""
+def main():
+    selected = os.environ.get(
+        "BENCH_CONTEXTS", ",".join(CONTEXTS)
+    ).split(",")
 
-    mean,std_p = perf_duration_mean(output)
+    # The bash-shell image only exists locally; build it from the repo
+    # Dockerfile on first use (compose cannot pull it from anywhere).
+    ensure_docker_image("ebpf-benchmark-bash-shell", "..")
 
-    overhead = ((mean - baseline_mean) / baseline_mean) * 100
-    std = std_p * mean / baseline_mean
+    rows, raw_rows = [], []
+    for context in selected:
+        cfg = CONTEXTS[context]
+        compose_up(COMPOSE)
+        os.makedirs(f"./traces/{context}", exist_ok=True)
+        # Resolve the cgroup dirs only after compose up — container restarts
+        # change the cgroup paths.
+        cgroup_dirs = [docker_cgroup_dir(c) for c in cfg["cpu_containers"]]
 
-    return mean, overhead, std
+        print(f"\n===== {context} activity context "
+              f"(reps={OH_REPS} =====")
+        for program in PROGRAMS:
+            print(f"--- {context}_{program} ---")
+            loader = Loader(f"./{context}_{program}", attach_s=ATTACH_S)
+            res = measure_paired_overhead(
+                cfg["workload"], loader.start, loader.stop,
+                reps=OH_REPS, settle_s=SETTLE_S,
+                work_reps=cfg.get("work_reps", 1),
+                cgroup_dirs=cgroup_dirs,
+            )
+
+            # Secondary metrics from one clean capture window, normalised per
+            # workload run. Matching the BPF type column mirrors the old
+            # drivers' bpftool grep (kprobe_security -> "kprobe", etc.).
+            bpf_type = program.split("_")[0]
+            run_cnt = capture_window(
+                cfg["workload"], loader, bpf_type, settle_s=SETTLE_S,
+            ) 
+            traces = count_written_traces(
+                f"./traces/{context}/{program}.log",
+                cfg["header_lines"],
+                runs=1,
+            )
+
+            print(f"==> overhead (median of {OH_REPS} reps): "
+                  f"wall {pct(res['overhead_wall_pct'])} "
+                  f"(+- {res['overhead_wall_stddev_pct']:.2f}%), "
+                  f"cpu {pct(res['overhead_cpu_pct'])} "
+                  f"(+- {res['overhead_cpu_stddev_pct']:.2f}%) | "
+                  f"run_cnt={run_cnt:.1f}/run traces={traces:.1f}/run")
+
+            is_security = "_security" in program or program == "lsm"
+            rows.append({
+                "context": context,
+                "probe_type": program,
+                "traces_lsm": is_security,
+                # Wall-clock keeps the old column names (benchmark_plot.py
+                # reads overhead_percent/std); CPU time extends the schema.
+                "overhead_percent": rnd(res["overhead_wall_pct"]),
+                "std": rnd(res["overhead_wall_stddev_pct"]),
+                "overhead_cpu_percent": rnd(res["overhead_cpu_pct"]),
+                "std_cpu": rnd(res["overhead_cpu_stddev_pct"]),
+                "reps": res["reps"],
+                "baseline_wall_s": res["baseline_wall_s"],
+                "capture_wall_s": res["capture_wall_s"],
+                "baseline_cpu_s": res["baseline_cpu_s"],
+                "capture_cpu_s": res["capture_cpu_s"],
+                "bpf_run_cnt": round(run_cnt, 1),
+                "written_traces": round(traces, 1),
+            })
+            for r in res["raw"]:
+                raw_rows.append({"context": context, "probe_type": program, **r})
+        sh(f"docker compose -f {COMPOSE} down")
+
+    if not rows:
+        print("No contexts ran — nothing to write")
+        return
+    write_csv("benchmark_results.csv", rows, list(rows[0].keys()))
+    print("\nResults written to benchmark_results.csv "
+          "(raw reps in benchmark_results_raw.csv)")
 
 
-def get_bpf_run_count(program, runs):
-    """Aggregate run_cnt from bpftool."""
-    ebpf_prog_list = run_cmd("sudo bpftool prog list")
-
-    search_program = program.split("_")[0]
-    entries = re.findall(
-        rf"\d+:\s+({search_program})\s*name {search_program}.*?run_cnt (\d+)",
-        ebpf_prog_list,
-        re.S,
-    )
-    total = 0
-    for _, entry in entries:
-        total += int(entry)
-    return total / runs if runs else 0
-
-
-def count_written_traces(program, context, runs):
-    """Count written trace lines."""
-    path = Path(f"./traces/{context}/{program}.log")
-
-    if not path.exists():
-        return 0
-
-    with open(path) as f:
-        lines = sum(1 for _ in f)
-
-    return (lines - 1) / runs if runs else 0
-
-
-def start_docker_services():
-    run_cmd(
-        "docker compose -f ../docker-compose-prog-type-benchmark.yml up -d"
-    )
-
-
-def stop_docker_services():
-    run_cmd(
-        "docker compose -f ../docker-compose-prog-type-benchmark.yml down"
-    )
-
-
-for context, workload_command in contexts.items():
-    if context != "getpgid": start_docker_services()
-    os.makedirs(f"./traces/{context}", exist_ok=True)
-    print(f"{context} activity context:")
-
-    # Dry-run
-    _ = run_cmd(
-        f"sudo perf stat -e duration_time -r {RUNS} -j {workload_command}"
-    )
-
-    baseline_output = run_cmd(
-        f"sudo perf stat -e duration_time -r {RUNS} -j {workload_command} 2>&1"
-    )
-
-    baseline_mean, _ = perf_duration_mean(baseline_output)
-
-    print(f"{'Baseline mean duration_time:':<30} {baseline_mean:<35}")
-    print(
-        f"{'Prog. type':<30} "
-        f"{'Perf. overhead':<35} "
-        f"{'eBPF run count':<15} "
-        f"{'Written traces':<15}"
-    )
-
-    for program in programs:
-        # ...existing code...
-        proc = subprocess.Popen(["sudo", f"./{context}_{program}"])
-        time.sleep(10)
-        output = run_cmd(f"sudo perf stat -e duration_time -r {RUNS} -j {workload_command} 2>&1")
-        mean, overhead, std = calc_stats(output, baseline_mean)
-        time.sleep(10)
-        total_bpf_run_cnt = get_bpf_run_count(program, RUNS)
-        proc.terminate()
-        proc.wait()
-        written_traces = count_written_traces(program, context, RUNS)
-        print(
-            f"{program:<31}"
-            f"+{overhead:.2f}% (+/- {std:.2f}%){'':<16}"
-            f"{total_bpf_run_cnt:<16.1f}"
-            f"{written_traces:<15.1f}"
-        )
-        # CSV: context,probe_type,traces_lsm,overhead_percent
-        is_security = "_security" in program or program == "lsm"
-        results[f"{context}_{program}"] = {
-            "context": context,
-            "probe_type": program,
-            "overhead_percent": overhead,
-            "std": std,
-            "traces_lsm": is_security
-        }
-    if context != "getpgid": stop_docker_services()
-
-csv_file = "benchmark_results.csv"
-with open(csv_file, "w", newline="") as f:
-    writer = csv.DictWriter(f, fieldnames=["context", "probe_type", "traces_lsm", "overhead_percent", "std"])
-    writer.writeheader()
-    for row in results.values():
-        writer.writerow(row)
-
-print(f"Results written to {csv_file}")
-
-print(results)
+if __name__ == "__main__":
+    main()

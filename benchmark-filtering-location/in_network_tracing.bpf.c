@@ -5,30 +5,9 @@
 #include "shared_maps.h"
 #include "shared_khelpers.h"
 
-SEC("fentry/__x64_sys_accept4")
-int BPF_PROG(kernel__x64_sys_accept4_enter, struct pt_regs *regs)
-{
-    __u64 cgroup_id = bpf_get_current_cgroup_id();
-    __u32 key = 0;
-   	__u64 *stored_cgroup_id = bpf_map_lookup_elem(&cgroups, &key);
-    if (stored_cgroup_id && *stored_cgroup_id == cgroup_id) {
-        struct event event = {};
-        return handle_event(ctx, &event);
-    }
-    return 0;
-}
-
-SEC("fentry/__x64_sys_accept")
-int BPF_PROG(kernel__x64_sys_accept_enter, struct pt_regs *regs)
-{
-    __u64 cgroup_id = bpf_get_current_cgroup_id();
-    __u32 key = 0;
-   	__u64 *stored_cgroup_id = bpf_map_lookup_elem(&cgroups, &key);
-    if (stored_cgroup_id && *stored_cgroup_id == cgroup_id) {
-        struct event event = {};
-        return handle_event(ctx, &event);
-    }
-    return 0;
-}
+/* In-BPF cgroup filtering at the LSM tracing location: a tracing (fentry)
+ * program on the security_ function semantically equivalent to the network LSM
+ * interface (Table tab:traced_interfaces), filtering by cgroup id in-program. */
+BENCH_TRACING_CGFILTER(security_socket_accept)
 
 char LICENSE[] SEC("license") = "GPL";

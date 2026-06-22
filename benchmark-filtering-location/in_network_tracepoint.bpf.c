@@ -12,7 +12,7 @@ int tracepoint__syscalls__sys_enter_accept4(struct syscall_trace_enter* ctx)
    	__u64 *stored_cgroup_id = bpf_map_lookup_elem(&cgroups, &key);
     if (stored_cgroup_id && *stored_cgroup_id == cgroup_id) {
         struct event event = {};
-        return handle_event_tracepoint(ctx, &event);
+        return handle_event(ctx, &event);
     }
     return 0;
 }
@@ -25,7 +25,7 @@ int tracepoint__syscalls__sys_enter_accept(struct syscall_trace_enter* ctx)
    	__u64 *stored_cgroup_id = bpf_map_lookup_elem(&cgroups, &key);
     if (stored_cgroup_id && *stored_cgroup_id == cgroup_id) {
         struct event event = {};
-        return handle_event_tracepoint(ctx, &event);
+        return handle_event(ctx, &event);
     }
     return 0;
 }
