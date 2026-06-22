@@ -2,19 +2,6 @@
 
 This repository contains the source code for empirical benchmarking of four different eBPF program types, each attached to hooks triggered by file opening events. Each program is linked to a different hook point: tracepoint, Kprobe, Fprobe, and an LSM interface. The userspace program has a ``.c`` file extension, while the eBPF program loaded into the kernel has a ``.ebpf.c`` extension.
 
-## TODOS
-
-- clean up readme
-- push to anonymous github
-- clean up benchmark script
-- fix section numbers in readme
-- use the same method in recap-evaluation
-- verify the results correspond with the recap-evaluation results
-- missing results of the macro benchmark:
-  - network: all
-  - file all: all?
-- update the section headers
-
 ## Prerequisites
 
 To reproduce our empirical benchmarks, the following steps are required:
