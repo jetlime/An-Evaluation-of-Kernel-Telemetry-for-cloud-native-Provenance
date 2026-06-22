@@ -2,18 +2,27 @@
 
 This repository contains the source code for empirical benchmarking of four different eBPF program types, each attached to hooks triggered by file opening events. Each program is linked to a different hook point: tracepoint, Kprobe, Fprobe, and an LSM interface. The userspace program has a ``.c`` file extension, while the eBPF program loaded into the kernel has a ``.ebpf.c`` extension.
 
-> [!NOTE]
->
-> The following programs and instructions have only been tested on Debian 6.1.129-1 (2025-03-06) x86_64 GNU/Linux.
+## TODOS
 
-# Prerequisites
+- clean up readme
+- push to anonymous github
+- clean up benchmark script
+- fix section numbers in readme
+- use the same method in recap-evaluation
+- verify the results correspond with the recap-evaluation results
+- missing results of the macro benchmark:
+  - network: all
+  - file all: all?
+- update the section headers
+
+## Prerequisites
 
 To reproduce our empirical benchmarks, the following steps are required:
 
 1. Install required libraries:
 
     ```bash
-    $ sudo apt install build-essential libelf-dev pkg-config clang linux-headers-$(uname -r)
+    sudo apt install build-essential libelf-dev pkg-config clang linux-headers-$(uname -r)
     ```
 
 2. Install the required tools, based on your system OS:
@@ -25,7 +34,7 @@ To reproduce our empirical benchmarks, the following steps are required:
 3. Load the kernel headers of your system, required for the compilation of the eBPF programs:
 
     ```bash
-    $ bpftool btf dump file /sys/kernel/btf/vmlinux format c > ./helpers/vmlinux.h
+    bpftool btf dump file /sys/kernel/btf/vmlinux format c > ./helpers/vmlinux.h
     ```
 
 4. To use LSM probes, it is required to check if BPF LSM support is enabled on the system:
@@ -43,7 +52,6 @@ To reproduce our empirical benchmarks, the following steps are required:
     ```
 
     If the output does not include the bpf option (as shown above), modify /etc/default/grub:
-
 
     ```bash
     GRUB_CMDLINE_LINUX="lsm=ndlock,lockdown,yama,integrity,apparmor,bpf"
@@ -65,126 +73,68 @@ To reproduce our empirical benchmarks, the following steps are required:
     sudo sysctl --system
     ```
 
-6. (Optional) to reproduce the networking activity load, it is necessary to connect a secondary machine acting as a client, which will send the networking lnt variable define the IP address of the secondary machine, aoad, on which the ``httperf`` tool is installed. The secondary machine shall also have started an ssh server accessible via the main host. On your main machine, as an environment variable, define the ssh command to access the secondary machine via the main machine and the networking interface of your main host on which the secondary machine is connected to (by correspondly setting the ``SSH_CMD_CONNECT_CLIENT`` and ``NET_INTERFACE`` environment variables). For instance:
+For each experiment of our publication, you'll find the repdoction instructions below. All results of the experiment will be printed to stdout.
 
-    ```bash
-    export SSH_CMD_CONNECT_CLIENT="ssh user@<ip_of_client_host>"
-    export IP_ADDR_CMD=<ip_of_server_host>
-    ```
-
-For each experiment of our publication, you'll find the repdoction instructions below. All results of the experiment will be printed to stdout. 
-
-# eBPF-based capture overhead (Section 3)
+## Overhead by eBPF program type (Section 4.2)
 
 ```bash
-$ cd ./benchmark-program-type
-$ make
-$ python ./benchmark.py
-$ python ./benchmark_plot.py
+cd ./benchmark-program-type
+make
+python ./benchmark.py
+python ./benchmark_plot.py
 ```
 
-# eBPF-based capture granularity (Section 4)
+## Overhead by filtering granularity (Section 4.3)
 
 ```bash
-$ cd ./benchmark-filtering-location
-$ sudo make
-$ screen -S experiment
-$ sudo -E bash ./benchmark.sh
-# press CTRL a + d
-# exit the ssh connection to the machine
-$ exit
+cd ./benchmark-filtering-location
+make
+python ./benchmark.py
+python ./benchmark_plot.py
 ```
 
-# Macro-benchmark of tool capture layers (Section 5.4)
+## Macro-benchmark of provenance systems and capture agents (Section 5.1 and Appendix B)
 
-For this experiment, it is first required to install all capture libraries and provenance systems which are hereby being evaluated, while being located in the ``./benchmark-macro/`` folder:
+### Prerequisites
 
-## Sysdig (version 0.40.1):
+It is first required to install each capture library / provenance system being evaluated on **its own VM**, reachable over SSH under a host alias matching the tool name (e.g. `ssh conprov` for the ConProv system). Configure these aliases in your `~/.ssh/config`. On each VM each tool shall be installed by following their documentation
 
-Source code: https://github.com/draios/sysdig
-Documentation: https://docs.sysdig.com/en/sysdig-secure/configure-classic-agent/
+| Tool | SSH alias | Capture controlled via | Installation documentation link|
+| ---- | --------- | ---------------------- | --- |
+| CamFlow | `camflow` | `camflow -a true/false`, log at `/tmp/audit.log` |<https://camflow.org/#installation> |
+| ConProv | `conprov` | `conprovd.service`, logs under `/root/conprov/*.log` | <https://github.com/XiaoXiaoGuaiXiaShi/conprov>|
+| ProvBPF | `provbpf` | `provbpf` `make start/stop`, log at `/tmp/provbpf-*.log` |github.com/saBPF-project/provbpf |
+| eAudit | `eaudit` | `./ecapd` (capture) + `./eaudit -I <cap> -P <log>` (offline parse), in `/root/eaudit` |<https://github.com/seclab-stonybrook/eaudit>|
+| SPADE | `spade` | `./bin/spade control` (`add`/`remove` `reporter Audit` + `storage JSON output=…`), JSON graph at `/tmp/provenance.json`, in `/root/SPADE` |<https://github.com/ashish-gehani/SPADE/wiki>|
+| auditd | `auditd` | `service auditd start/stop` + `auditctl` syscall rules, log at `/var/log/audit/audit.log` | Pre-installed (stock Linux Audit daemon); <https://github.com/linux-audit/audit-userspace/wiki> |
+| LTTng | `lttng` | `lttng create/enable-event --kernel --syscall --all/start/stop`, CTF trace at `/tmp/macro-lttng-trace` |<https://lttng.org/docs/v2.15/>|
+| sysdig | `sysdig` | `sysdig -w <trace> --modern-bpf` (capture, syscall events only) + `sysdig -r <trace>` (offline count), SIGTERM to stop, trace at `traces/sysdig/*.log` | <https://github.com/draios/sysdig/wiki/How-to-Install-Sysdig-for-Linux> |
+| Tetragon | `tetragon` | `tetragon.service` (systemd start/stop) + tracing policy in `/etc/tetragon/tetragon.tp.d/`, JSON export at `traces/tetragon/*.log` (path set via `/etc/tetragon/tetragon.conf.d/export-filename`) | <https://tetragon.io/docs/installation/> |
+| Tracee | `tracee` | `./tracee --events syscalls -o table:<log>` (capture), SIGTERM to stop, log at `traces/tracee/*.log` | <https://aquasecurity.github.io/tracee/latest/docs/install/> |
 
-To install Sysdig, execute:
+### Run the benchmarking
+
+You can now run the benchmarking experiment from the `./benchmark-macro` folder. It iterates over the seven tools and three activity contexts, storing the raw captures under `results/graphs/` and the measurements in `results/overhead.csv` and `results/graph_size.csv`:
 
 ```bash
-$ wget https://github.com/draios/sysdig/releases/download/0.40.1/sysdig-0.40.1-x86_64.deb
-$ sudo apt install ./sysdig
-$ rm ./sysdig-0.40.1-x86_64.deb
+cd ./benchmark-macro
+bash ./benchmark.sh                 # all seven tools, all three contexts
+bash ./benchmark.sh eaudit          # or a single tool
+bash ./benchmark.sh -c file,network # or selected contexts, all tools
 ```
 
-## Tetragon (version 1.5.0):
+### Plot the results
 
-Source code: 
-Documentation: https://tetragon.io/docs/
+Once the sweep has completed, render the Section 5.1 figure (`results/macro_benchmark.pdf` / `.png`) for the five **provenance/audit systems** (CamFlow, ConProv, ProvBPF, eAudit, SPADE). It has two sub-figures: the per-context capture overhead, and a stacked bar plot of the nodes (solid) and edges (hatched) of each captured graph, with the estimated log loss stacked in grey on top:
 
-To install Tetragon, execute:
-
+- provenance systems plot:
 
 ```bash
-$ curl -LO https://github.com/cilium/tetragon/releases/download/v1.5.0/tetragon-v1.5.0-amd64.tar.gz
-$ tar -xvf tetragon-v1.5.0-amd64.tar.gz
-$ cd tetragon-v1.5.0-amd64/
-$ sudo ./install.sh
-$ cd ../ ; rm -rf ./tetragon-v1.5.0-amd64 ; rm ./tetragon-v1.5.0-amd64.tar.gz
+../benchmark-program-type/venv/bin/python ./plot.py
 ```
 
-## Sysflow (version 0.7.0)
-
-Source code: https://github.com/sysflow-telemetry/sf-deployments
-Documentation: https://sysflow.readthedocs.io/en/latest/
-
-To install Sysflow, execute:
+- capture agents plot:
 
 ```bash
-$ mkdir sysflow ; cd sysflow
-$ sudo apt-get -y install linux-headers-$(uname -r)
-$ git clone https://github.com/sysflow-telemetry/sf-deployments.git
-$ cd sf-deployments/docker
-# set ebpf-based capture, by setting DRIVER_TYPE configuration flag to ebpf-core in ./config/.env.collector
-$ nano ./config/.env.collector
-# modify the docker-compose.collector.yml file to set the environment.OUTPUT variable to the $(pwd)/benchmark-macro//traces/ folder  
-$ yq -y -i '.services."sf-collector".volumes[-1] = "$(pwd)/benchmark-macro/traces/sysflow/tmp:/mnt/data"' ./sysflow/sf-deployments/docker/docker-compose.collector.yml
+../benchmark-program-type/venv/bin/python ./plot_capture.py
 ```
-
-## eAudit
-
-Source code: https://github.com/seclab-stonybrook/eaudit
-
-```bash
-$ mkdir ./eaudit
-$ git clone https://github.com/seclab-stonybrook/eaudit ./eaudit
-$ cd eaudit
-$ make all
-# instal bcc (for debian)
-$ echo deb http://cloudfront.debian.net/debian sid main >> /etc/apt/sources.list
-$ sudo apt-get install -y bpfcc-tools libbpfcc libbpfcc-dev linux-headers-$(uname -r)
-```
-
-## Tracee (version 0.23.2)
-
-```bash
-$ wget https://github.com/aquasecurity/tracee/releases/download/v0.23.2/tracee-x86_64.v0.23.2.tar.gz
-$ tar -xvzf tracee-x86_64.v0.23.2.tar.gz
-$ mkdir ./tracee
-$ mkdir ./tracee/signatures
-$ mv ./dist/signatures/ ./tracee/signatures/
-$ mv ./dist/tracee ./tracee/tracee
-$ rm -rf ./dist
-$ rm tracee-x86_64.v0.23.2.tar.gz
-$ rm LICENSE
-```
-
-## Run the benchmarking
-
-You can now run the benchmarking experiment:
-
-```bash 
-$ cd ./benchmark-macro
-$ screen -S experiment
-$ sudo -E bash ./benchmark.sh
-# press CTRL a + d
-# exit the ssh connection to the machine
-$ exit
-```
-
-We performed further analysis of the output traces to quantify the loss of traces of these evalutated tools. Further information can be found in [./benchmark-macro/log-loss/README.MD](././benchmark-macro/log-loss/README.MD).

@@ -1,3 +1,5 @@
+*.txt
+*.jsonl
 templates/
 .vscode/
 *.bpf.o
@@ -13,7 +15,7 @@ network_lsm
 process_lsm
 file_tracepoint
 network_tracepoint
-process_tracepoint 
+process_tracepoint
 file_tracing
 process_tracing
 network_tracing
@@ -22,6 +24,7 @@ in_file_lsm
 in_file_kprobe
 in_file_tracepoint
 in_file_tracing
+__pycache__
 in_process_tracnig
 in_process_tracepoint
 in_process_kprobe
@@ -58,3 +61,4 @@ getpgid_tracepoint
 getpgid_lsm
 *.csv
 *.pdf
+*_ret
