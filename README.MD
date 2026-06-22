@@ -44,7 +44,7 @@ To reproduce our empirical benchmarks, the following steps are required:
     CONFIG_BPF_LSM=y
     ```
 
-    The, we need to check if the eBPF LSM is enabled:
+    Then, we need to check if the eBPF LSM is enabled:
 
     ```bash
     $ cat /sys/kernel/security/lsm
@@ -54,7 +54,7 @@ To reproduce our empirical benchmarks, the following steps are required:
     If the output does not include the bpf option (as shown above), modify /etc/default/grub:
 
     ```bash
-    GRUB_CMDLINE_LINUX="lsm=ndlock,lockdown,yama,integrity,apparmor,bpf"
+    GRUB_CMDLINE_LINUX="lsm=lockdown,capability,landlock,yama,apparmor,bpf"
     ```
 
     And update the grub configuration using the ``update-grub2`` command, and restart the system.
@@ -73,7 +73,7 @@ To reproduce our empirical benchmarks, the following steps are required:
     sudo sysctl --system
     ```
 
-For each experiment of our publication, you'll find the repdoction instructions below. All results of the experiment will be printed to stdout.
+For each experiment of our publication, you'll find the reproduction instructions below. All results of the experiment will be printed to stdout.
 
 ## Overhead by eBPF program type (Section 4.2)
 
@@ -95,22 +95,27 @@ python ./benchmark_plot.py
 
 ## Macro-benchmark of provenance systems and capture agents (Section 5.1 and Appendix B)
 
-### Prerequisites
+### Tools under test
 
-It is first required to install each capture library / provenance system being evaluated on **its own VM**, reachable over SSH under a host alias matching the tool name (e.g. `ssh conprov` for the ConProv system). Configure these aliases in your `~/.ssh/config`. On each VM each tool shall be installed by following their documentation
+Two groups of tools are evaluated. The **provenance/audit systems and kernel tracers** below are driven by `benchmark.sh`: each is installed on **its own VM**, reachable over SSH under a host alias matching the tool name (e.g. `ssh conprov` for the ConProv system). Configure these aliases in your `~/.ssh/config` and install each tool on its VM following its documentation.
 
-| Tool | SSH alias | Capture controlled via | Installation documentation link|
-| ---- | --------- | ---------------------- | --- |
-| CamFlow | `camflow` | `camflow -a true/false`, log at `/tmp/audit.log` |<https://camflow.org/#installation> |
-| ConProv | `conprov` | `conprovd.service`, logs under `/root/conprov/*.log` | <https://github.com/XiaoXiaoGuaiXiaShi/conprov>|
-| ProvBPF | `provbpf` | `provbpf` `make start/stop`, log at `/tmp/provbpf-*.log` |github.com/saBPF-project/provbpf |
-| eAudit | `eaudit` | `./ecapd` (capture) + `./eaudit -I <cap> -P <log>` (offline parse), in `/root/eaudit` |<https://github.com/seclab-stonybrook/eaudit>|
-| SPADE | `spade` | `./bin/spade control` (`add`/`remove` `reporter Audit` + `storage JSON output=…`), JSON graph at `/tmp/provenance.json`, in `/root/SPADE` |<https://github.com/ashish-gehani/SPADE/wiki>|
+| Tool | SSH alias | Capture controlled via | Installation documentation |
+| ---- | --------- | ---------------------- | -------------------------- |
+| CamFlow | `camflow` | `camflow -a true/false`, log at `/tmp/audit.log` | <https://camflow.org/#installation> |
+| ConProv | `conprov` | `conprovd.service`, logs under `/root/conprov/*.log` | <https://github.com/XiaoXiaoGuaiXiaShi/conprov> |
+| ProvBPF | `provbpf` | `provbpf` `make start/stop`, log at `/tmp/provbpf-*.log` | <https://github.com/saBPF-project/provbpf> |
+| eAudit | `eaudit` | `./ecapd` (capture) + `./eaudit -I <cap> -P <log>` (offline parse), in `/root/eaudit` | <https://github.com/seclab-stonybrook/eaudit> |
+| SPADE | `spade` | `./bin/spade control` (`add`/`remove` `reporter Audit` + `storage JSON output=…`), JSON graph at `/tmp/provenance.json`, in `/root/SPADE` | <https://github.com/ashish-gehani/SPADE/wiki> |
 | auditd | `auditd` | `service auditd start/stop` + `auditctl` syscall rules, log at `/var/log/audit/audit.log` | Pre-installed (stock Linux Audit daemon); <https://github.com/linux-audit/audit-userspace/wiki> |
-| LTTng | `lttng` | `lttng create/enable-event --kernel --syscall --all/start/stop`, CTF trace at `/tmp/macro-lttng-trace` |<https://lttng.org/docs/v2.15/>|
-| sysdig | `sysdig` | `sysdig -w <trace> --modern-bpf` (capture, syscall events only) + `sysdig -r <trace>` (offline count), SIGTERM to stop, trace at `traces/sysdig/*.log` | <https://github.com/draios/sysdig/wiki/How-to-Install-Sysdig-for-Linux> |
-| Tetragon | `tetragon` | `tetragon.service` (systemd start/stop) + tracing policy in `/etc/tetragon/tetragon.tp.d/`, JSON export at `traces/tetragon/*.log` (path set via `/etc/tetragon/tetragon.conf.d/export-filename`) | <https://tetragon.io/docs/installation/> |
-| Tracee | `tracee` | `./tracee --events syscalls -o table:<log>` (capture), SIGTERM to stop, log at `traces/tracee/*.log` | <https://aquasecurity.github.io/tracee/latest/docs/install/> |
+| LTTng | `lttng` | `lttng create/enable-event --kernel --syscall --all/start/stop`, CTF trace at `/tmp/macro-lttng-trace` | <https://lttng.org/docs/v2.15/> |
+
+The **capture agents** below are measured on the host (workload in Docker) by a standalone harness — they are *not* driven by `benchmark.sh`; auditd and LTTng above double as capture agents in that comparison:
+
+| Tool | Capture controlled via | Installation documentation |
+| ---- | ---------------------- | -------------------------- |
+| sysdig | `sysdig -w <trace> --modern-bpf` (capture, syscall events only) + `sysdig -r <trace>` (offline count), SIGTERM to stop, trace at `traces/sysdig/*.log` | <https://github.com/draios/sysdig/wiki/How-to-Install-Sysdig-for-Linux> |
+| Tetragon | `tetragon.service` (systemd start/stop) + tracing policy in `/etc/tetragon/tetragon.tp.d/`, JSON export at `traces/tetragon/*.log` (path set via `/etc/tetragon/tetragon.conf.d/export-filename`) | <https://tetragon.io/docs/installation/> |
+| Tracee | `./tracee --events syscalls -o table:<log>` (capture), SIGTERM to stop, log at `traces/tracee/*.log` | <https://aquasecurity.github.io/tracee/latest/docs/install/> |
 
 ### Run the benchmarking
 
@@ -133,7 +138,7 @@ Once the sweep has completed, render the Section 5.1 figure (`results/macro_benc
 ../benchmark-program-type/venv/bin/python ./plot.py
 ```
 
-- capture agents plot:
+- capture agents plot (`results/macro_benchmark_capture.pdf`; covers sysdig, Tracee, Tetragon, auditd and LTTng):
 
 ```bash
 ../benchmark-program-type/venv/bin/python ./plot_capture.py
