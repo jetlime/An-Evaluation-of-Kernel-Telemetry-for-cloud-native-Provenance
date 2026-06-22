@@ -1,0 +1,60 @@
+#!/bin/bash
+if (( $# != 2 )); then
+    echo "Usage: $0 <number_of_parallel_tasks> <connections_per_task>"
+    exit
+fi
+
+cd httperf
+tasks=$1
+iter=$2
+# Server/port/rate are env-overridable so this can hit our VM's nginx and so the
+# macro slowdown sweep can lower the rate. The workload now matches
+# benchmark-program-type's httperf: a flat `--num-conns` load (each connection is
+# one GET /, i.e. one server-side accept()), rather than eaudit's wsesslog session
+# replay. RATE is unset by default (run as fast as possible, like
+# benchmark-program-type); the slowdown sweep sets it to cap conn/s.
+server="${SERVER:-localhost}"
+port="${PORT:-80}"
+rate="${RATE:-}"
+
+# When HTTPERF_OUT is set (the macro harness sets it during the network
+# graph-capture window), append httperf's one-line "Total: connections N
+# requests M ..." summary to it so the harness can sum the REAL server-side
+# connection count (== one accept() per TCP connection) as the network witness
+# ground truth. With --num-conns the connection count == requests == iter, but we
+# still parse the reported value so the witness reflects what httperf actually did.
+# One short line per client appended in O_APPEND mode is atomic, so the parallel
+# clients don't corrupt each other's lines. Without HTTPERF_OUT, behaviour is
+# unchanged (httperf output goes to stdout).
+do_httperf() {
+    # --num-conns matches benchmark-program-type (50k connections at -t 1). --rate
+    # is added only when RATE is set (the slowdown sweep); empty RATE == max speed.
+    #
+    # NO --hog (and no --client): --hog makes httperf bind() an EXPLICIT source
+    # port per connection, walking the ephemeral range itself. With 50k conns over
+    # the ~28k-port range (32768-60999), each held 60s in TIME_WAIT, the run wraps
+    # the range faster than TIME_WAIT drains, so every bind() returns EADDRINUSE and
+    # httperf livelocks spinning on bind() (0 new connections, 100% errors) — what
+    # looked like an idle/hung capture. tcp_tw_reuse does NOT cover explicit bind(),
+    # only the kernel's own connect()-time port selection. Without --hog httperf
+    # connect()s on UNBOUND sockets, so the kernel assigns the source port and
+    # tcp_tw_reuse=2 (loopback) recycles TIME_WAIT sockets — no exhaustion. This is
+    # exactly how benchmark-program-type's httperf runs (plain --num-conns). $1/$2
+    # (client id / task count) are now unused; the kernel hands out distinct ports
+    # across the parallel clients on its own.
+    local rate_flag=""
+    [ -n "$4" ] && rate_flag="--rate $4"
+    if [ -n "${HTTPERF_OUT:-}" ]; then
+        httperf --server "$server" --port "$port" --num-conns=$3 $rate_flag \
+            | grep '^Total:' >> "$HTTPERF_OUT"
+    else
+        httperf --server "$server" --port "$port" --num-conns=$3 $rate_flag
+    fi
+}
+
+time (
+    for (( i=0; i < $tasks; i++ )); do
+         (do_httperf $i $tasks $iter $rate ) &
+    done
+    wait
+)

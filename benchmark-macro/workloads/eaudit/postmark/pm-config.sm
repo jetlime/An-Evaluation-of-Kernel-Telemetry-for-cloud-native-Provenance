@@ -1,0 +1,6 @@
+# postmark config matching benchmark-program-type's postmark.c built-in defaults:
+# 500 simultaneous files, 100000 transactions, fixed 512-byte files, no subdirs.
+set number 500
+set transactions 100000
+set size 512 512
+set subdirectories 0
