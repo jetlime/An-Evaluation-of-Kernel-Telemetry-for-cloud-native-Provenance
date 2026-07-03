@@ -21,12 +21,14 @@ OH_REPS = int(os.environ.get("OH_REPS", 10))
 ATTACH_S = int(os.environ.get("ATTACH_S", 3))
 SETTLE_S = int(os.environ.get("SETTLE_S", 3))
 
-# The *_ret variants instrument the syscall RETURN in addition to the
-# entrance: at the syscall location an entry hook alone cannot tell whether
-# the event actually took place (an LSM or a later kernel check can still
-# refuse it), so a faithful tracer hooks the entrance for the arguments and
-# the return for the outcome, correlated through a map (see
-# helpers/program_type_benchmark.h).
+# The *_ret variants instrument the RETURN in addition to the entrance: an
+# entry hook alone cannot tell whether the event actually took place. At the
+# syscall location the call can still be refused by an LSM or fail later in the
+# kernel; at the LSM location (the *_security_ret variants) the security_ hook
+# itself can refuse the operation. Either way a faithful tracer hooks the
+# entrance for the arguments and the return for the outcome, correlated through
+# a map (see helpers/program_type_benchmark.h). The delta against the
+# entry-only variant isolates the return-tracing cost.
 PROGRAMS = [
     "kprobe",
     "kprobe_ret",
@@ -36,7 +38,9 @@ PROGRAMS = [
     "tracepoint_ret",
     "lsm",
     "kprobe_security",
+    "kprobe_security_ret",
     "tracing_security",
+    "tracing_security_ret",
 ]
 
 CONTEXTS = {

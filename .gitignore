@@ -10,6 +10,7 @@ helpers/vmlinux_518.h
 file_kprobe
 process_kprobe
 network_kprobe
+network_kprobe_security
 file_lsm
 network_lsm
 process_lsm
@@ -19,6 +20,7 @@ process_tracepoint
 file_tracing
 process_tracing
 network_tracing
+network_tracing_security
 lsm_pre_bpf_file
 in_file_lsm
 in_file_kprobe

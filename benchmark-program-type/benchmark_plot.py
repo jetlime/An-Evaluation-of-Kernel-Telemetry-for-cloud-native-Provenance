@@ -154,7 +154,7 @@ hatch_handles = [
     mpatches.Patch(facecolor="white", edgecolor="black", hatch="//", label="LSM interface"),
     mpatches.Patch(facecolor="white", edgecolor="black", hatch="", label="System call"),
     mpatches.Patch(facecolor="white", edgecolor="black", hatch="..", alpha=0.65,
-                   label="+ syscall return tracing"),
+                   label="+ return tracing"),
 ]
 legend1 = ax.legend(handles=hatch_handles, title="Tracing location",
                     loc="upper right")

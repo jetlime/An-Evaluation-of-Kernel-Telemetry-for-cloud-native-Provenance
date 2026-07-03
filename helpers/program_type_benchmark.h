@@ -96,10 +96,11 @@ struct event {
  * emits the event exactly like the entry-only variant, so the delta against
  * that variant isolates the return-tracing cost), and the exit program emits
  * a completion event only for marked threads, unmarking them. Every traced
- * syscall return pays at least the map lookup; matched ones also pay the
- * delete + event output. The LSM-location programs need none of this — the
- * LSM hook only fires for operations that passed argument validation, which
- * is exactly the asymmetry the *_ret results quantify.
+ * return pays at least the map lookup; matched ones also pay the delete +
+ * event output. This applies at both tracing locations: at the system-call
+ * location (the *_ret programs, hooking the syscall entry/exit) and at the LSM
+ * location (the *_security_ret programs, hooking a security_ function's
+ * entry/return), since an LSM can refuse the operation from inside that hook.
  *
  * AWAITING_RET_MAP must appear once per *_ret object file (it is not in
  * shared_maps.h so the entry-only programs do not carry an unused map).
